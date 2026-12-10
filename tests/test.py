@@ -9,6 +9,7 @@ import json
 import time
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -102,11 +103,15 @@ profile_file = Path(".temp-profile").absolute()
 if profile_file.exists():
     shutil.rmtree(profile_file)
 
-# do not copy cache and extensions since these can mess things up and can be
-# extremely large
+# do not copy site storage, caches and extensions since these can mess things
+# up and can be extremely large. Selenium sends the whole profile to geckodriver
+# as one in-memory zip, so a large profile makes Firefox slow to start or fail
+# to start at all. Firefox keeps its cache in cache2 and startupCache, inside
+# the profile folder when the profile was opened directly with -profile.
 # also do not copy signedInUser.json to not sync any changes we make to the
 # profile
-shutil.copytree(profile_dir, profile_file, ignore=lambda x, y: ["storage", "extensions", "signedInUser.json"])
+shutil.copytree(profile_dir, profile_file,
+                ignore=lambda x, y: ["storage", "cache2", "startupCache", "extensions", "signedInUser.json"])
 
 with open(args.tests) as infile:
     tests = json.load(infile)
@@ -123,10 +128,17 @@ print("Launching Firefox")
 options = Options()
 profile = webdriver.FirefoxProfile(str(profile_file))
 profile.set_preference("security.fileuri.strict_origin_policy", False)
+# Firefox gives each add-on a random internal UUID, which forms its
+# moz-extension:// address. Assigning one in advance, under the add-on ID in
+# the manifest, lets the interface be opened at a known address. The ID must
+# match the manifest exactly, or Firefox ignores this and the interface never
+# loads.
+with open(Path("..", "manifest.json"), encoding="utf-8") as infile:
+    zeeschuimer_id = json.load(infile)["browser_specific_settings"]["gecko"]["id"]
 zeeschuimer_uuid = str(uuid.uuid4())
 profile.set_preference(
     "extensions.webextensions.uuids",
-    json.dumps({"zeeschuimer@digitalmethods.net": zeeschuimer_uuid}),
+    json.dumps({zeeschuimer_id: zeeschuimer_uuid}),
 )
 dump_dir = Path(args.dump_dir).resolve() if args.dump_dir else None
 if dump_dir:
@@ -163,20 +175,164 @@ if firefox_binary:
     print(f"Using Firefox binary {firefox_binary}")
     options.binary_location = firefox_binary
 
+# Opening Zeeschuimer's interface below runs a script in Firefox's own browser
+# code ("system access"). geckodriver is asked to allow that, but recent Firefox
+# versions also require this variable in Firefox's environment, which Firefox
+# inherits from geckodriver and geckodriver from this script.
+os.environ.setdefault("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1")
+
 service = Service(
     executable_path=args.geckodriver or None,
     service_args=["--allow-system-access"],
 )
-driver = webdriver.Firefox(service=service, options=options)
+
+# Each start-up step below reports its own failure through startup_failed():
+# which step, what Firefox or geckodriver said, and what Firefox has open at
+# that point. A bare traceback from here says little, and would leave the
+# browser running.
+driver = None
+
+
+def error_text(error):
+    """The first line of an error's message, without Selenium's stack trace"""
+    message = (getattr(error, "msg", None) or str(error)).strip()
+    return message.splitlines()[0] if message else type(error).__name__
+
+
+def program_version(command):
+    """The first line a program prints for --version, or None"""
+    try:
+        result = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    output = (result.stdout or result.stderr).strip()
+    return output.splitlines()[0] if output else None
+
+
+def versions():
+    """The Firefox and geckodriver versions in use, as one line"""
+    if driver:
+        firefox = f"Firefox {driver.capabilities.get('browserVersion', '?')}"
+        geckodriver = f"geckodriver {driver.capabilities.get('moz:geckodriverVersion', '?')}"
+    else:
+        firefox = program_version(firefox_binary) if firefox_binary else None
+        geckodriver = program_version(args.geckodriver or "geckodriver")
+    return f"{firefox or 'Firefox version unknown'}, {geckodriver or 'geckodriver version unknown'}"
+
+
+def browser_state():
+    """What Firefox has open and where Zeeschuimer runs, as lines to print
+
+    Read from Firefox's own browser code, which also sees the windows and tabs
+    Selenium is not attached to.
+    """
+    if not driver:
+        return []
+
+    lines = []
+    try:
+        lines.append(f"Selenium is attached to a tab showing {driver.current_url}")
+    except Exception as error:
+        lines.append(f"Selenium is attached to no usable tab: {error_text(error)}")
+
+    try:
+        with driver.context(driver.CONTEXT_CHROME):
+            state = driver.execute_script(
+                """
+                const windows = [];
+                for (const browser_window of Services.wm.getEnumerator("navigator:browser")) {
+                    windows.push(browser_window.gBrowser.tabs.map(tab => tab.linkedBrowser.currentURI.spec));
+                }
+                const zeeschuimer = WebExtensionPolicy.getByID(arguments[0]);
+                return {
+                    windows: windows,
+                    zeeschuimer: zeeschuimer ? zeeschuimer.mozExtensionHostname : null,
+                    addons: WebExtensionPolicy.getActiveExtensions()
+                        .filter(policy => !policy.isPrivileged)
+                        .map(policy => policy.id),
+                };
+                """,
+                zeeschuimer_id,
+            )
+    except Exception as error:
+        lines.append(f"Could not read Firefox's windows and add-ons: {error_text(error)}")
+        return lines
+
+    for number, tabs in enumerate(state["windows"], start=1):
+        lines.append(f"Firefox window {number} has tabs: {', '.join(tabs)}")
+    if state["zeeschuimer"] is None:
+        lines.append(f"No add-on with Zeeschuimer's ID {zeeschuimer_id} is running. Add-ons that are: "
+                     f"{', '.join(state['addons']) or 'none'}")
+    elif state["zeeschuimer"] != zeeschuimer_uuid:
+        lines.append(f"Zeeschuimer runs at moz-extension://{state['zeeschuimer']}/, not at the "
+                     f"moz-extension://{zeeschuimer_uuid}/ this script assigned it")
+    else:
+        lines.append(f"Zeeschuimer runs at moz-extension://{zeeschuimer_uuid}/, as assigned")
+    return lines
+
+
+def startup_failed(step, error=None, causes=(), details=()):
+    """Report a failed start-up step, close Firefox and stop"""
+    print("")
+    print(f"{colored('[⨯]', 'red', attrs=['bold'])} Start-up failed while {step}")
+    if error is not None:
+        print(f"    {type(error).__name__}: {error_text(error)}")
+    for line in [versions(), *details, *browser_state()]:
+        print(f"    {line}")
+    if causes:
+        print("    Possible causes:")
+        for cause in causes:
+            print(f"    - {cause}")
+
+    if driver:
+        try:
+            driver.quit()
+        except Exception as quit_error:
+            print(f"Firefox did not shut down cleanly: {error_text(quit_error)}")
+    shutil.rmtree(profile_file, ignore_errors=True)
+    exit(1)
+
+
+try:
+    driver = webdriver.Firefox(service=service, options=options)
+except Exception as error:
+    message = str(error)
+    if isinstance(error, selenium_exceptions.NoSuchDriverException):
+        causes = ["geckodriver was not found. Pass its full path with --geckodriver, or put it on the PATH."]
+    elif "Process unexpectedly closed" in message:
+        causes = ["Firefox closed straight away, for example while installing an update. Start Firefox "
+                  "normally once, let it finish, and try again."]
+    elif "Connection aborted" in message or isinstance(error, ConnectionError):
+        causes = ["geckodriver or Firefox crashed while connecting. Trying again sometimes works; if it "
+                  "keeps happening, check that geckodriver supports this Firefox version (below)."]
+    else:
+        causes = []
+    causes.append("Firefox and geckodriver are too far apart in version. Each geckodriver supports a range of "
+                  "Firefox versions: https://firefox-source-docs.mozilla.org/testing/geckodriver/Support.html")
+    startup_failed("starting Firefox through geckodriver", error, causes=causes)
+print(versions())
 
 # Load Zeeschuimer without development-only directories such as node_modules.
-with tempfile.TemporaryDirectory() as temporary_directory:
-    addon_path = Path(temporary_directory, "zeeschuimer.xpi")
-    package_addon(Path("..").resolve(), addon_path)
-    driver.install_addon(str(addon_path), temporary=True)
+print("Installing Zeeschuimer")
+try:
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        addon_path = Path(temporary_directory, "zeeschuimer.xpi")
+        package_addon(Path("..").resolve(), addon_path)
+        driver.install_addon(str(addon_path), temporary=True)
+except Exception as error:
+    startup_failed("installing Zeeschuimer in Firefox", error, causes=[
+        "The extension does not load in this Firefox version. Load it by hand from about:debugging in a "
+        "normal Firefox to see Firefox's own error.",
+    ])
 
 # make it a bit more difficult to detec that we're using selenium
-driver.execute_script(open("stealth.js").read())
+try:
+    driver.execute_script(open("stealth.js").read())
+except Exception as error:
+    startup_failed("preparing the tab Selenium is attached to", error, causes=[
+        "Firefox closed or replaced that tab while starting, for example to show its own pages after an "
+        "update or to restore a previous session. The windows listed above show what it has open instead.",
+    ])
 
 # these are kind of arbitrary, but seem to work
 driver.set_page_load_timeout(15)
@@ -186,27 +342,51 @@ driver.implicitly_wait(5)
 # The test profile maps Zeeschuimer's manifest ID to this UUID before Firefox
 # starts. Marionette blocks direct navigation to moz-extension URLs, so Firefox
 # browser chrome performs the trusted navigation instead.
-print("Ensuring Zeeschuimer is loaded")
+print("Opening the Zeeschuimer interface")
 zeeschuimer_url = f"moz-extension://{zeeschuimer_uuid}/popup/interface.html"
-with driver.context(driver.CONTEXT_CHROME):
-    driver.execute_script(
-        """
-        const { BrowserWindowTracker } = ChromeUtils.importESModule(
-            "resource:///modules/BrowserWindowTracker.sys.mjs"
-        );
-        const browser_window = BrowserWindowTracker.getTopWindow();
-        browser_window.gBrowser.selectedBrowser.loadURI(Services.io.newURI(arguments[0]), {
-            triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
-        });
-        """,
-        zeeschuimer_url,
+try:
+    with driver.context(driver.CONTEXT_CHROME):
+        driver.execute_script(
+            """
+            const { BrowserWindowTracker } = ChromeUtils.importESModule(
+                "resource:///modules/BrowserWindowTracker.sys.mjs"
+            );
+            const browser_window = BrowserWindowTracker.getTopWindow();
+            browser_window.gBrowser.selectedBrowser.loadURI(Services.io.newURI(arguments[0]), {
+                triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+            });
+            """,
+            zeeschuimer_url,
+        )
+except Exception as error:
+    startup_failed("asking Firefox to open the Zeeschuimer interface", error, causes=[
+        "Firefox refused access to its browser code (\"System access is required\"). This script sets "
+        "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 for that unless the variable is already set, so check it is not "
+        "set to something else. An older geckodriver may also not pass the access on.",
+    ])
+
+try:
+    WebDriverWait(driver, 10).until(lambda current_driver: current_driver.current_url == zeeschuimer_url)
+except selenium_exceptions.TimeoutException:
+    startup_failed("waiting for the Zeeschuimer interface to open", details=[
+        f"Expected it at {zeeschuimer_url}",
+    ], causes=[
+        "Zeeschuimer runs at another address than the one assigned to it. The line above about where "
+        "Zeeschuimer runs says whether that is the case.",
+        "Firefox opened the interface in another window or tab than the one Selenium is attached to. The "
+        "windows listed above show where it went.",
+    ])
+
+try:
+    WebDriverWait(driver, 10).until(
+        lambda current_driver: current_driver.find_element(By.CSS_SELECTOR, "button.reset-all")
     )
-WebDriverWait(driver, 10).until(
-    lambda current_driver: (
-        current_driver.current_url == zeeschuimer_url
-        and current_driver.find_element(By.CSS_SELECTOR, "button.reset-all")
-    )
-)
+except selenium_exceptions.TimeoutException:
+    startup_failed("waiting for the Zeeschuimer interface to finish loading", causes=[
+        "The interface page opened, but its 'Delete all items' button (button.reset-all) never appeared. "
+        "Either the interface's scripts failed (open it in a normal Firefox and check the browser console), "
+        "or the button was renamed in popup/interface.html.",
+    ])
 
 # open interface in first tab and open another one for the platform sites
 driver.switch_to.new_window("tab")
@@ -234,13 +414,10 @@ browser.storage.local.get('zs-duplicate-behavior')
     .then(values => done(values['zs-duplicate-behavior'] || 'insert'));
 """)
 if duplicate_behavior != "insert":
-    print(f"{colored('[⨯]', 'red', attrs=['bold'])} duplicate handling is set to '{duplicate_behavior}' and "
-          f"could not be changed to 'insert'. Items seen on more than one page of a platform would be "
-          f"dropped, making every count below too low.")
-    driver.close()
-    driver.quit()
-    shutil.rmtree(profile_file)
-    exit(1)
+    startup_failed("setting duplicate handling to 'Keep duplicates'", details=[
+        f"Duplicate handling is set to '{duplicate_behavior}' and could not be changed to 'insert'. Items "
+        f"seen on more than one page of a platform would be dropped, making every count below too low.",
+    ])
 
 print("Running tests")
 

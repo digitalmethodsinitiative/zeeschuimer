@@ -103,6 +103,21 @@
         "captcha-selector": "div#tiktok-verify-ele"
       }
     },
+    "Individual post": {
+      "https://www.tiktok.com/@mertabi/video/7701061200091565334": {
+        "expected": 1,
+        "more-after-scroll": false,
+        "captcha-selector": "div#tiktok-verify-ele"
+      }
+    },
+    "Individual image post": {
+      "https://www.tiktok.com/@cundd/photo/7497359057502719263":
+      {
+        "expected": 1,
+        "more-after-scroll": false,
+        "captcha-selector": "div#tiktok-verify-ele"
+      }
+    },
     "Audio overview page": {
       "https://www.tiktok.com/music/Toca-Toca-Tik-Tok-Challange-7007742517504542721": {
         "expected": [40, 50],
