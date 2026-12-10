@@ -12,6 +12,8 @@ export const MODULE_ID = 'twitter.com';
  * X renames and splits these as it reworks the UI. 
  * 2026: the single profile timeline was split into one operation per tab and
  * the Posts tab moved to `UserOriginalsTimeline`.
+ * 2026: search results get a new timeline, and are partially embedded in the
+ * result page HTML
  */
 const POST_BEARING_ENDPOINTS = [
     'adaptive.json',             // legacy REST timeline
@@ -19,6 +21,8 @@ const POST_BEARING_ENDPOINTS = [
     'HomeLatestTimeline',        // home, "Following" tab
     'ListLatestTweetsTimeline',  // list timeline
     'SearchTimeline',            // search results (all products: top/latest/media)
+    'SearchByRawQuery',          // new search results?
+    'genericTimelineQuery',      // new other types of results?
     'TweetDetail',               // a single post and its conversation
     'UserTweets',                // also matches UserTweetsAndReplies (the "All" tab)
     'UserOriginalsTimeline',     // profile, "Posts" tab
@@ -38,152 +42,71 @@ export function capture(response, source_platform_url, source_url) {
         return [];
     }
     domain = domain.toLowerCase().replace(/^www\./, '');
+    let tweets = [];
+    let datas = [];
 
     if (
-        !["x.com"].includes(domain)
+        !["x.com", "api.x.com"].includes(domain)
         || !POST_BEARING_ENDPOINTS.some(endpoint => source_url.indexOf(endpoint) >= 0)
     ) {
-        return [];
-    }
+        //extract from html?
+        //get script blocks
+        const dom = new DOMParser().parseFromString(response, 'text/html');
+        const script_blocks = dom.querySelectorAll('script[nonce]')
 
-    let data;
-    let tweets = [];
-    try {
-        data = JSON.parse(response);
-    } catch (SyntaxError) {
-        return [];
+        if (!script_blocks) {
+            return [];
+        }
+
+        const eligible_blocks = Array.from(script_blocks).map(x => x.innerText);
+        if (eligible_blocks.length === 0) {
+            return [];
+        }
+
+        // this is *javacript*, from which we next extract the jsons
+        // this is a bit fragile... but serviceable, and eval() is difficult
+        for(const block of eligible_blocks) {
+            let embedded_jsons = block.split('value:');
+            for (let embedded_json of embedded_jsons) {
+                embedded_json = embedded_json.split('"}}').slice(0, -1).join('"}}');
+                embedded_json = embedded_json + '"';
+
+                try {
+                    const embedded_data = JSON.parse(JSON.parse(embedded_json));
+                    datas.push(embedded_data);
+                } catch (e) {
+                }
+            }
+        }
+    } else {
+        // assume this is just JSON, else ignore
+        try {
+            datas = [JSON.parse(response)];
+        } catch (e) {
+            return [];
+        }
     }
 
     // find 'entries' in the API response
     // Twitter JSON objects are RPC-like objects that are interpreted
-    // One of the 'instructions' is to add entries to the timeline, this is what we are interested in because what
-    // is added to the timeline are the tweets!
+    // One of the 'instructions' is to add entries to the timeline,
+    // this is what we are interested in because what is added to the
+    // timeline are the tweets!
     // So find those instructions in the object, and reconstruct the tweets from there
-    let traverse = function (obj) {
-        for (let property in obj) {
-            let child = obj[property];
-            if (!child) {
-                continue;
-            }
-            // Timeline instructions deliver posts in two shapes: most carry an
-            // `entries` array, but a pinned post arrives as its own
-            // TimelinePinEntry instruction holding a single `entry`. 
-            // Normalise both here.
-            let entries = null;
-            if (
-                (
-                    (child.hasOwnProperty('type') && child['type'] === 'TimelineAddEntries')
-                    || (!child.hasOwnProperty('type') && Object.keys(child).length === 1)
-                )
-                && child.hasOwnProperty('entries')
-            ) {
-                entries = child['entries'];
-            } else if (child['type'] === 'TimelinePinEntry' && child['entry']) {
-                entries = [child['entry']];
-            }
-
-            if (entries) {
-                for (let entry of entries) {
-                    if ('itemContent' in entry['content']) {
-                        // tweets are sometimes embedded directly in this object
-                        if (entry['content']['itemContent']['itemType'].indexOf('Cursor') >= 0) {
-                            continue;
-                        }
-                        // Skip items without tweet_results (like TimelineLabel e.g., with "Probable spam")
-                        if (!entry['content']['itemContent']['tweet_results']) {
-                            continue;
-                        }
-                        let tweet = entry['content']['itemContent']['tweet_results']['result']
-                        if (!tweet || tweet['__typename'] === 'TweetUnavailable') {
-                            // this sometimes happens
-                            // no other data in the object, so just skip
-                            continue;
-                        }
-
-                        if ('tweet' in tweet) {
-                            // sometimes this is nested once more, for some reason
-                            tweet = tweet['tweet'];
-                        }
-                        tweet['id'] = tweet['legacy']['id_str'];
-                        // distinguish tweets that were included because they were "promoted" from
-                        // those that are actually part of the user/home timeline or search result.
-                        // assume a tweet was promoted if itemContent has promotedMetadata
-                        tweet['promoted'] = ('promotedMetadata' in entry['content']['itemContent']);
-                        tweets.push(tweet);
-
-                    } else if ('__typename' in entry['content'] && entry['content']['__typename'] === 'TimelineTimelineModule') {
-                        // conversation threads, e.g. the replies under a single post
-                        for (const item of (entry['content']['items'] ?? [])) {
-                            const item_content = item?.['item']?.['itemContent'];
-                            if (!item_content || !['Tweet', 'TimelineTweet'].includes(item_content['__typename'])) {
-                                continue;
-                            }
-
-                            // X returns an empty `tweet_results: {}` for replies that
-                            // have been deleted or are otherwise unavailable.
-                            let reply_tweet = item_content['tweet_results']?.['result'];
-                            if (!reply_tweet || reply_tweet['__typename'] === 'TweetUnavailable') {
-                                continue;
-                            }
-                            if ('tweet' in reply_tweet) {
-                                // sometimes nested once more, as above
-                                reply_tweet = reply_tweet['tweet'];
-                            }
-                            if (!reply_tweet['rest_id']) {
-                                continue;
-                            }
-
-                            // Keep the id a string. Post ids passed 2^53 long ago, so
-                            // parseInt silently rounds them
-                            // (e.g. 2090457220026626468 -> 2090457220026626600)
-                            // old deduplication key and the permalink built may be corrupt
-                            tweets.push({...reply_tweet, id: reply_tweet['rest_id']});
-                        }
-                    } else {
-                        // in other cases this object only contains a reference to the full tweet, which is in turn
-                        // stored elsewhere in the parent object
-                        let entry_id = entry['entryId'];
-                        let tweet_id;
-                        if (entry_id.indexOf('tweet-') === 0) {
-                            // ordinary tweets
-                            tweet_id = entry_id.split('-')[1];
-                        } else if (entry_id.indexOf('sq-I-t-') === 0) {
-                            // search results
-                            tweet_id = entry_id.split('-')[3];
-                        } else {
-                            // not in a format we understand
-                            continue;
-                        }
-
-                        // 'legacy' is a weird key, but Twitter uses it in its other data format to store the actual
-                        // tweet data, so let's use it here as well to make processing later a bit easier
-                        // id stays a string for the same precision reason as above
-                        const legacy_tweet = data['globalObjects']?.['tweets']?.[tweet_id];
-                        if (!legacy_tweet) {
-                            // referenced but not actually included in the response
-                            continue;
-                        }
-                        let tweet = {
-                            id: tweet_id,
-                            legacy: legacy_tweet,
-                            type: 'adaptive'
-                        }
-
-                        // the user is also stored as a reference - so add the user data to the tweet
-                        tweet['user'] = data['globalObjects']?.['users']?.[legacy_tweet['user_id_str']]
-
-                        tweets.push(tweet);
-                    }
-                }
-
-            } else if (typeof (child) === "object") {
-                traverse(child);
-            }
+    return traverse_data(datas, function (item, property) {
+        // twitter helpfully tells us if a given object is a tweet
+        let property_type = '';
+        if (item.hasOwnProperty('type')) {
+            property_type = item['type'];
+        } else if (item.hasOwnProperty('__typename')) {
+            property_type = item['__typename'];
         }
-    }
 
-    traverse(data);
-    return tweets;
+        if (['Tweet'].includes(property_type)) {
+            let tweet = item;
+            return {...tweet, id: tweet['rest_id']}
+        }
+    });
 }
 
 // === auto-generated by 4cat map_item sync — BLOCK REPLACED AUTOMATICALLY ===
