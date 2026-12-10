@@ -1,6 +1,19 @@
 export const MODULE_NAME = 'TikTok (posts)';
 export const DOMAIN = 'tiktok.com';
 
+/**
+ * Whether to collect the posts in the "You may like" panel
+ *
+ * Pages for a single post (/@user/video/... and /@user/photo/...) show a
+ * "You may like" panel of recommended posts next to the post, loaded from
+ * /api/related/item_list/. These are recommendations around a post the user
+ * opened, not posts the user browsed to, so they are not collected.
+ *
+ * Kept as a named switch so it can become a user setting if a use for these
+ * posts comes up.
+ */
+const COLLECT_YOU_MAY_LIKE = false;
+
 export function capture(response, source_platform_url, source_url) {
     let domain = source_platform_url.split("/")[2].toLowerCase().replace(/^www\./, '');
     if (domain !== 'tiktok.com') {
@@ -63,6 +76,23 @@ export function capture(response, source_platform_url, source_url) {
     if (from_preload) {
         // We could updated add an attribute to the items to indicate they are from preload, but we should encourage a full reload anyway
         // So we just ignore these items for now
+        return [];
+    }
+
+    // Many pages also prefetch the first screen of the Explore page:
+    // /api/prefetch/explore/item_list/ returns about 20 posts that are shown
+    // only if the user then goes to Explore without reloading. Otherwise
+    // nobody sees them. They are ignored, like preloaded posts: a reloaded
+    // Explore page requests its own list (/api/explore/item_list/), which is
+    // collected.
+    const from_prefetch = (typeof source_url === 'string') && (source_url.indexOf('/api/prefetch/') >= 0);
+    if (from_prefetch) {
+        return [];
+    }
+
+    // "You may like" panel next to a single post; see COLLECT_YOU_MAY_LIKE
+    const from_you_may_like = (typeof source_url === 'string') && (source_url.indexOf('/api/related/item_list/') >= 0);
+    if (from_you_may_like && !COLLECT_YOU_MAY_LIKE) {
         return [];
     }
 
