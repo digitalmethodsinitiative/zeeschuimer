@@ -99,6 +99,8 @@ export function capture(response, source_platform_url, source_url) {
         let property_type = '';
         if (item.hasOwnProperty('display_type')) {
             property_type = item['display_type'];
+        } else if(item.hasOwnProperty('tweetDisplayType')) {
+            property_type = item['tweetDisplayType'];
         }
 
         if (['Tweet'].includes(property_type)) {
