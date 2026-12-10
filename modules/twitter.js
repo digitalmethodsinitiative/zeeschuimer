@@ -245,6 +245,98 @@ function map_item_modern(tweet) {
     };
 }
 
+function map_item_modern2026(tweet) {
+    /**
+     * Map item according to the updated Nov 2026 schema.
+     *
+     * @param {Object} tweet
+     * @returns {Object}
+     */
+
+    const tweet_id = tweet.rest_id;
+
+    const timestamp = new Date(
+        parseInt(tweet.details.created_at_ms, 10)
+    );
+
+    const unix_timestamp = Math.floor(timestamp.getTime() / 1000);
+    const formattedTimestamp = formatUtcTimestamp(unix_timestamp);
+
+    let quoted_tweet = tweet.quoted_tweet_results ? tweet.quoted_tweet_results.result : {};
+    let replied_tweet = tweet.reply_to_results ? tweet.reply_to_results : {};
+    let reposted_tweet = tweet.legacy.retweeted_status_results ? tweet.legacy.retweeted_status_results.result : {};
+
+    // This happens if there are restrictions like
+    // 'only some accounts can reply'.
+    quoted_tweet = quoted_tweet.tweet ?? quoted_tweet;
+    replied_tweet = replied_tweet.tweet ?? replied_tweet;
+    reposted_tweet = reposted_tweet.tweet ?? reposted_tweet;
+
+    const user_author = tweet.core.user_results.result;
+    const user_quoted = quoted_tweet.core?.user_results?.result ?? {};
+    const user_replied = replied_tweet ? tweet.reply_to_user_results?.result ?? {} : {};
+    const user_reposted = reposted_tweet.core?.user_results?.result ?? {};
+
+    const tweet_media = get_media(tweet);
+    const quoted_media = quoted_tweet ? get_media(quoted_tweet) : [[], []];
+
+    return {
+        collected_from_url: readable_url(
+            tweet.__import_meta?.source_platform_url ?? ""
+        ),
+
+        id: tweet_id,
+        thread_id: tweet.legacy.conversation_id_str,
+        timestamp: formattedTimestamp,
+        unix_timestamp: unix_timestamp,
+        link: `https://x.com/${user_author.core.screen_name}/status/${tweet_id}`,
+        body: tweet.details.full_text,
+        is_promoted: tweet.is_promoted ? "yes" : "no",
+        author: user_author.core.screen_name,
+        author_fullname: user_author.core.name,
+        author_id: user_author.rest_id,
+        author_avatar_url: user_author.avatar.image_url,
+        author_banner_url: "", // Not in data
+        author_followers: user_author.relationship_counts.followers,
+        author_following: user_author.relationship_counts.following,
+        author_bio: user_author.profile_bio.description,
+        author_location: user_author.location.location,
+        verified: user_author.verification
+            ? user_author.verification.verified_type ?? "Blue"
+            : "",
+        source: "", // Device this was posted with, no longer in the data
+        language_guess: tweet.legacy.lang,
+        possibly_sensitive: tweet.legacy.possibly_sensitive
+            ? "yes"
+            : "no",
+        retweet_count: tweet.counts.retweet_count,
+        reply_count: tweet.counts.reply_count,
+        like_count: tweet.counts.favorite_count,
+        quote_count: tweet.counts.quote_count,
+        impression_count: tweet.views.count,
+        is_retweet: reposted_tweet && Object.keys(reposted_tweet).length ? "yes": "no",
+        retweeted_user: reposted_tweet.core ? user_reposted.core.screen_name : "",
+        is_quote_tweet: quoted_tweet && Object.keys(quoted_tweet).length ? "yes" : "no",
+        quote_tweet_id: quoted_tweet.rest_id ?? "",
+        quote_author: quoted_tweet ? user_quoted.core?.screen_name ?? "" : "",
+        quote_body: quoted_tweet.details?.full_text ?? "",
+        quote_images: quoted_media[0].join(","),
+        quote_videos: quoted_media[1].join(","),
+        is_quote_withheld: "", // TODO: Add / not sure this is still included
+        is_reply: String(tweet.legacy.conversation_id_str) !== String(tweet_id) ? "yes" : "no",
+        replied_author: replied_tweet ? user_replied.core?.screen_name ?? "" : "",
+        is_withheld: "", // TODO: Add / not sure this is still included
+        hashtags: (tweet.details.hashtag_entities ?? []).map(h => h.text).join(","),
+        urls: (tweet.url_entities ?? [])
+            .map(url => url.expanded_url ?? url.display_url ?? url.url).join(","),
+        images: tweet_media[0].join(","),
+        videos: tweet_media[1].join(","),
+        mentions: (tweet.mention_entities ?? []).map(mention => mention.screen_name).join(","),
+        long_lat: tweet.place?.bounding_box ? get_centroid(tweet.place.bounding_box.coordinates) : "",
+        place_name: tweet.place ? tweet.place.full_name : "",
+    };
+}
+
 function map_item_legacy(tweet) {
     const createdAtStr = py_get(py_get(tweet, "legacy", {}), "created_at");
     const createdDate = new Date(createdAtStr);
@@ -414,6 +506,9 @@ function get_media(tweet) {
     if (Array.isArray(entities.media)) {
         mediaItems.push(...entities.media);
     }
+    if (Array.isArray(entities.media_entities2)) {
+        mediaItems.push(...entities.media_entities2);
+    }
     for (const media of mediaItems) {
         if (!media.media_url_https) continue;
         images.push(media.media_url_https);
@@ -465,7 +560,9 @@ function get_centroid(box) {
 }
 
 export function map_item(item) {
-    if (py_get(item, "rest_id")) {
+    if (py_get(item, "rest_id") && py_get(item, "details")) {
+        return new MappedItem(map_item_modern2026(item));
+    } else if (py_get(item, "rest_id")) {
         return new MappedItem(map_item_modern(item));
     } else if (py_get(item, "type") === "adaptive") {
         return new MappedItem(map_item_legacy(item));
