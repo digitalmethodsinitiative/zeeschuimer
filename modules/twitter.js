@@ -97,15 +97,22 @@ export function capture(response, source_platform_url, source_url) {
     return traverse_data(datas, function (item, property) {
         // twitter helpfully tells us if a given object is a tweet
         let property_type = '';
-        if (item.hasOwnProperty('type')) {
-            property_type = item['type'];
-        } else if (item.hasOwnProperty('__typename')) {
-            property_type = item['__typename'];
+        if (item.hasOwnProperty('display_type')) {
+            property_type = item['display_type'];
         }
 
         if (['Tweet'].includes(property_type)) {
-            let tweet = item;
-            return {...tweet, id: tweet['rest_id']}
+            let tweet = item['tweet_results']['result'];
+            if(tweet.hasOwnProperty('tweet')) {
+                // happens if there are constraints such as 'only some accounts can reply'
+                // pass that info on to the tweet object and return that instead
+                if(tweet.hasOwnProperty('limited_action_results')) {
+                    tweet['tweet']['limited_action_results'] = tweet['limited_action_results'];
+                }
+                tweet = tweet['tweet'];
+            }
+            const promotion_status = item.hasOwnProperty('promotedMetadata'); // todo
+            return {...tweet, is_promoted: promotion_status, id: tweet['rest_id']}
         }
     });
 }
