@@ -21,8 +21,9 @@ const POST_BEARING_ENDPOINTS = [
     'HomeLatestTimeline',        // home, "Following" tab
     'ListLatestTweetsTimeline',  // list timeline
     'SearchTimeline',            // search results (all products: top/latest/media)
-    'SearchByRawQuery',          // new search results?
-    'genericTimelineQuery',      // new other types of results?
+    'SearchByRawQuery',          // new search results? (Search)
+    'genericTimelineQuery',      // new other types of results? (Explore)
+    'ListTimeline',              // new other other types of results? (Lists)
     'TweetDetail',               // a single post and its conversation
     'UserTweets',                // also matches UserTweetsAndReplies (the "All" tab)
     'UserOriginalsTimeline',     // profile, "Posts" tab
