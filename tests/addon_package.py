@@ -3,7 +3,7 @@ import zipfile
 from pathlib import Path
 
 
-EXCLUDED_ADDON_DIRECTORIES = {".git", "node_modules", "tests", "__pycache__"}
+EXCLUDED_ADDON_DIRECTORIES = {".git", ".claude", "node_modules", "tests", "__pycache__"}
 
 
 def package_addon(extension_root, archive_path):

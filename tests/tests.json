@@ -100,14 +100,14 @@
       "https://www.tiktok.com": {
         "expected": 9,
         "more-after-scroll": true,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Individual post": {
       "https://www.tiktok.com/@mertabi/video/7701061200091565334": {
         "expected": 1,
         "more-after-scroll": false,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Individual image post": {
@@ -115,14 +115,14 @@
       {
         "expected": 1,
         "more-after-scroll": false,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Audio overview page": {
       "https://www.tiktok.com/music/Toca-Toca-Tik-Tok-Challange-7007742517504542721": {
         "expected": [40, 50],
         "more-after-scroll": true,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "User page": {
@@ -130,7 +130,7 @@
         "expected": [30, 40],
         "more-after-scroll": true,
         "wait": 10,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Tag overview page": {
@@ -138,21 +138,21 @@
         "expected": [50, 60],
         "more-after-scroll": true,
         "wait": 10,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Search results (video tab)": {
       "https://www.tiktok.com/search/video?q=ok boomer": {
         "expected": [6, 12],
         "more-after-scroll": true,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     },
     "Explore page": {
       "https://www.tiktok.com/explore": {
         "expected": 14,
         "more-after-scroll": true,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     }
   },
@@ -161,7 +161,7 @@
       "https://www.tiktok.com/@eliminatehq/video/7340364794802752811": {
         "expected": [18, 20],
         "more-after-scroll": true,
-        "captcha-selector": "div#tiktok-verify-ele"
+        "captcha-selector": "div.captcha-verify-container"
       }
     }
   },

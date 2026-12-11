@@ -43,6 +43,9 @@ cli.add_argument("--binary", help="Path to the Firefox binary. Only needed when 
                                   "find Firefox itself, which happens with portable builds and some "
                                   "non-default installs.", default="")
 cli.add_argument("--login", help="Wait and allow user to login", default=False, action="store_true")
+cli.add_argument("--skip-captchas", help="Do not stop when a page shows a captcha: report the test as blocked "
+                                         "by a captcha and go on. By default the run waits for you to solve "
+                                         "it in the browser.", default=False, action="store_true")
 cli.add_argument("--tests", help="Path to JSON file containing tests", default="tests.json")
 cli.add_argument("--sources", help="Sources to test, comma-separated; by default, test all", default="")
 cli.add_argument("--fourcat", help="Base URL of a 4CAT server, e.g. http://localhost. Each platform's "
@@ -58,9 +61,7 @@ cli.add_argument("--keep-open", help="Leave the browser running after the tests 
 args = cli.parse_args()
 
 # find profile
-# logging in to instagram, tiktok etc is complicated
-# work around this by re-using a firefox profile in which these sites are
-# already logged into (ideally, the tester's own profile)
+# you can log into profiles and use that profile (e.g. `firefox -no-remote -profile ./blank_firefox_profile`)
 profile_glob = {
     "Windows": "~/AppData/Roaming/Mozilla/Firefox/Profiles/*",
     "Darwin": "~/Library/Application Support/Firefox/Profiles/*",
@@ -109,9 +110,11 @@ if profile_file.exists():
 # to start at all. Firefox keeps its cache in cache2 and startupCache, inside
 # the profile folder when the profile was opened directly with -profile.
 # also do not copy signedInUser.json to not sync any changes we make to the
-# profile
+# profile, nor parent.lock, which a Firefox that has the profile open holds
+# and Windows will not let anyone read
 shutil.copytree(profile_dir, profile_file,
-                ignore=lambda x, y: ["storage", "cache2", "startupCache", "extensions", "signedInUser.json"])
+                ignore=lambda x, y: ["storage", "cache2", "startupCache", "extensions", "signedInUser.json",
+                                     "parent.lock"])
 
 with open(args.tests) as infile:
     tests = json.load(infile)
@@ -468,7 +471,43 @@ print("")
 passed = 0
 failed = 0
 warnings = 0
+blocked = 0
 start_time = time.time()
+
+
+def captcha_shown(selector):
+    """Whether an element matching the platform's captcha selector is visible on the page under test"""
+    try:
+        driver.switch_to.window(handles[1])
+        return any(element.is_displayed() for element in driver.find_elements(By.CSS_SELECTOR, selector))
+    except selenium_exceptions.WebDriverException:
+        return False
+
+
+def captcha_solved(selector, indent, wait):
+    """
+    Let the user solve a captcha the page shows
+
+    Waits for Enter, then for the page to load what the captcha held back.
+    Returns False if the captcha is still there, or if the run was started
+    with --skip-captchas or without a terminal to wait on.
+    """
+    if args.skip_captchas:
+        return False
+
+    while captcha_shown(selector):
+        print(colored(f"{indent} :: [⚠️] Captcha detected. Solve it in the browser, then press Enter "
+                      f"(or type 'skip' and Enter to go on without solving it)", "yellow"))
+        try:
+            answer = input()
+        except EOFError:
+            print(f"{indent} :: nothing to read a reply from, so going on without solving it")
+            return False
+        if answer.strip().lower() == "skip":
+            return False
+
+    time.sleep(wait)
+    return True
 
 # Not every feed scrolls the document. Douyin keeps the page itself at exactly
 # viewport height and scrolls an inner container instead, so window.scrollBy
@@ -720,16 +759,17 @@ try:
                     # Page may contain data already, but note timeout
                     print(f"{indent} {colored('[⨯]', 'yellow', attrs=['bold'])} page took longer than timeout to load")
 
-                # Check for captcha
-                if settings.get("captcha-selector", False):
-                    # NOTE: captcha detection may require longer wait times as they do not display immediately
-                    try:
-                        captcha_element = driver.find_element(By.CSS_SELECTOR, settings.get("captcha-selector"))
-                        if captcha_element.is_displayed():
-                            print(colored(f"{indent} :: [⚠️] Captcha detected... Press Enter after you have solved the captcha", "yellow"))
-                            input()
-                    except selenium_exceptions.NoSuchElementException:
-                        pass
+                # A captcha holds back what the page would load until it is
+                # solved. Some appear only a few seconds after the page has
+                # loaded, which the wait above allows for.
+                captcha_selector = settings.get("captcha-selector")
+                if captcha_selector and captcha_shown(captcha_selector) \
+                        and not captcha_solved(captcha_selector, indent, settings.get("wait", 5)):
+                    num_items = captured_so_far(platform) - items_before
+                    print(f"{indent} {str.rjust(str(num_items), 4, ' ')} items :: "
+                          + colored("[⚠]", "yellow", attrs=["bold"]) + " blocked by a captcha that was not solved")
+                    blocked += 1
+                    continue
 
                 # ranges are expressed as tuples/lists (inclusive)
                 # if it's not a range, make it one anyway
@@ -751,7 +791,19 @@ try:
 
                     num_after_scroll = captured_so_far(platform) - items_before
 
-                msg = f"{indent} {str.rjust(str(num_items), 4, ' ')} items :: "
+                    # scrolling can bring up a captcha too
+                    if captcha_selector and captcha_shown(captcha_selector):
+                        if captcha_solved(captcha_selector, indent, settings.get("wait", 5)):
+                            num_after_scroll = captured_so_far(platform) - items_before
+                        else:
+                            print(f"{indent} {str.rjust(str(num_items), 4, ' ')} items :: "
+                                  f" {str.rjust(str(num_after_scroll), 4, ' ')} after scroll :: "
+                                  + colored("[⚠]", "yellow", attrs=["bold"])
+                                  + " scrolling brought up a captcha that was not solved")
+                            blocked += 1
+                            continue
+
+                msg =f"{indent} {str.rjust(str(num_items), 4, ' ')} items :: "
                 if try_scrolling:
                     msg += f" {str.rjust(str(num_after_scroll), 4, ' ')} after scroll :: "
                     if not scrolled and num_after_scroll == num_items:
@@ -825,11 +877,13 @@ finally:
     shutil.rmtree(profile_file, ignore_errors=True)
 
 print(hr)
-print(f"{sum([passed, failed, warnings]):,} tests completed.")
+print(f"{sum([passed, failed, warnings, blocked]):,} tests completed.")
 print(f"Tests took {time.time() - start_time:.2f} seconds")
 print("- " + colored(f"[✓] {passed:,}", "green", attrs=["bold"]) + " passed")
 print("- " + colored(f"[⋯] {warnings:,}", "yellow", attrs=["bold"]) + " warnings (more items than expected, or unexpected result after scrolling)")
 print("- " + colored(f"[⨯] {failed:,}", "red", attrs=["bold"]) + " failures (fewer items than expected)")
+if blocked:
+    print("- " + colored(f"[⚠] {blocked:,}", "yellow", attrs=["bold"]) + " blocked by a captcha that was not solved")
 
 if uploaded_datasets:
     print("")
