@@ -219,7 +219,8 @@ function getVideoUrl(streams) {
 function map_item_from_json_embedded(item) {
     const note = item.note;
     const image = note.imageList[0].urlDefault;
-    const xsec_bit = `?xsec_token=${note.xsecToken}`;
+    // a post page opened without a token in its URL has none for its post
+    const xsec_bit = py_get(note, 'xsecToken') ? `?xsec_token=${note.xsecToken}` : "";
     const timestamp = py_get(note, 'time');
 
     let likes;

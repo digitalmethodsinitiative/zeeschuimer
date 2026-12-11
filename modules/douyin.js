@@ -452,7 +452,10 @@ function getChineseNumber(num) {
     if (typeof num !== "string") {
         return 0;
     }
-    if (num.includes("万")) {
+    if (num.includes("亿")) {
+        const cleaned = num.replace(/[^0-9.]/g, "");
+        return parseFloat(cleaned) * 100000000;
+    } else if (num.includes("万")) {
         const cleaned = num.replace(/[^0-9.]/g, "");
         return parseFloat(cleaned) * 10000;
     }
@@ -492,7 +495,7 @@ export function map_item(item) {
                 [item["requestTime"], 1000]
             );
             video_url = stream_link(stream_data);
-            video_thumbnail = py_get(stream_data["video"] ?? {}, "cover");
+            video_thumbnail = first_link(stream_data["cover"]);
             video_description = stream_data["title"] ?? "";
             duration = "Unknown";
             prevent_download = new MissingMappedField("Unknown");
@@ -572,7 +575,7 @@ export function map_item(item) {
                 [metadata["timestamp_collected"], 1000]
             );
             video_url = stream_link(stream_data);
-            video_thumbnail = py_get(stream_data["video"] ?? {}, "cover");
+            video_thumbnail = first_link(stream_data["cover"]);
             video_description = stream_data["title"] ?? "";
             duration = "Unknown";
             author = stream_data["owner"] ?? {};
@@ -639,9 +642,21 @@ export function map_item(item) {
         var __embed_mix_current_episode = defined(mix_info["statis"] ?? {}, "current_episode", "N/A");
     }
 
-    // Stream stats (common)
-    const count_total_streams_viewers = stats["total_user"] ?? "N/A";
-    const count_current_stream_viewers = ("user_count_str" in stats) ? getChineseNumber(stats["user_count_str"]) : "N/A";
+    // Stream stats; posts have no viewers
+    let count_total_streams_viewers = "N/A";
+    let count_current_stream_viewers = "N/A";
+    if (subject === "Stream") {
+        const stream_stats = stats || {};
+        // Most streams only give their total viewers as text, e.g. "93.6万"
+        if ("total_user" in stream_stats) {
+            count_total_streams_viewers = stream_stats["total_user"];
+        } else if ("total_user_str" in stream_stats) {
+            count_total_streams_viewers = getChineseNumber(stream_stats["total_user_str"]);
+        } else {
+            count_total_streams_viewers = new MissingMappedField(-1);
+        }
+        count_current_stream_viewers = ("user_count_str" in stream_stats) ? getChineseNumber(stream_stats["user_count_str"]) : new MissingMappedField(-1);
+    }
 
     // Displayed flag for mix items
     let displayed = true;

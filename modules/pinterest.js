@@ -117,6 +117,12 @@ export function map_item(item) {
 
         let post_id = post['entityId'] ?? post['id'];
 
+        // Pins from Pinterest's GraphQL API name their keys in camelCase, pins
+        // from its REST API in snake_case
+        const native_creator = post['nativeCreator'] || post['native_creator'];
+        // Some pins come without a board: null, or no board key at all
+        const board = post['board'] || {};
+
         let image_url;
         if (post['imageSpec_orig']) {
             image_url = post['imageSpec_orig']['url'];
@@ -132,15 +138,15 @@ export function map_item(item) {
             thread_id: post_id,
             author: post['pinner']?.username,
             author_fullname: post['pinner']?.fullName ?? post['pinner']?.full_name ?? "",
-            author_original: post['nativeCreator'] ? post['nativeCreator'].username : post['pinner']?.username,
+            author_original: native_creator ? native_creator.username : post['pinner']?.username,
             body: (post['description'] ?? "").trim(),
             subject: (post['title'] ?? "").trim(),
-            ai_description: post['auto_alt_text'] ?? "",
+            ai_description: post['autoAltText'] || post['auto_alt_text'] || "",
             pinner_original: post['originPinner'] ? post['originPinner'].fullName : "",
             pinner_via: post['viaPinner'] ? post['viaPinner'].fullName : "",
-            board: post['board']?.name,
-            board_pins: post['board']?.pinCount ?? post['board']?.pin_count ?? null,
-            board_url: post['board']?.url ? `https://www.pinterest.com${post['board'].url}` : null,
+            board: py_get(board, 'name', ""),
+            board_pins: py_get(board, 'pinCount', py_get(board, 'pin_count')),
+            board_url: board.url ? `https://www.pinterest.com${board.url}` : "",
             timestamp: str_timestamp,
             idea_tags: post['pinJoin'] ? (post['pinJoin']['visualAnnotation'] ?? []).join(",") : "",
             url: `https://www.pinterest.com/pin/${post_id}`,
