@@ -64,8 +64,16 @@ export function capture(response, source_platform_url, source_url) {
 
     console.log('have ' + datas.length + ' datas from ' + source_platform_url)
 
+    // A post is an object with a pk and a code, kept under one of these keys:
+    // - post: thread_items[].post, on feeds, profiles and search results
+    // - media: data.media, the post a post page (/@user/post/...) is about
+    // - node: posts.edges[].node, the replies on a post page
+    // Objects with a pk and a code also occur inside a post (carousel
+    // children, linked media, quoted posts); traverse_data does not look
+    // inside an object it has taken, so those stay part of their post.
+    const post_keys = ['post', 'media', 'node'];
     return [...traverse_data(datas, function (item, property) {
-        if (property === 'post' && item['pk'] && item['code']) {
+        if (post_keys.includes(property) && item['pk'] && item['code']) {
             return item;
         }
     })]
