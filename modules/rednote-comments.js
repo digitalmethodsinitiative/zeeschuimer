@@ -26,9 +26,11 @@ export function capture(response, source_platform_url, source_url) {
             // this exists on most pages and contains e.g. the first 10 search results for a query
             const initial_state = [...response.matchAll(/<script>window.__INITIAL_STATE__=(.*)<\/script>/g)];
             if(initial_state && initial_state.length > 0) {
-                // this is not JSON, but javascript, the important difference is that JSON
-                // cannot have 'undefined' as a value, so replace with 'null' (which is allowed)
-                const fixed_json = initial_state[0][1].replace(/undefined/g, 'null'); // not great, but works
+                // this is not JSON but javascript, which can hold values JSON cannot:
+                // 'undefined' becomes 'null', and a Set (`new Set([...])`) becomes its array
+                const fixed_json = initial_state[0][1]
+                    .replace(/undefined/g, 'null') // not great, but works
+                    .replace(/new Set\((\[[^\]]*\])\)/g, '$1');
                 try { datas.push(JSON.parse(fixed_json)); } catch (e) {}
             }
         }

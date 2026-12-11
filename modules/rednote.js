@@ -14,6 +14,12 @@ export function capture(response, source_platform_url, source_url) {
         return [];
     }
 
+    // A post page (/discovery/item/<id>, /explore/<id>) opens its post over
+    // the explore feed, which loads underneath it; only the post belongs to
+    // the page
+    const page_post = source_platform_url.split(/[?#]/)[0].match(/\/(?:discovery\/item|explore)\/([0-9a-f]{24})\/?$/);
+    const belongs_to_page = (item) => !page_post || item['id'] === page_post[1];
+
     // we may have multiple objects to read from to look for rednote posts; collect them
     let datas = [];
     try {
@@ -25,9 +31,11 @@ export function capture(response, source_platform_url, source_url) {
             // this exists on most pages and contains e.g. the first 10 search results for a query
             const initial_state = [...response.matchAll(/<script>window.__INITIAL_STATE__=(.*)<\/script>/g)];
             if(initial_state && initial_state.length > 0) {
-                // this is not JSON, but javascript, the important difference is that JSON
-                // cannot have 'undefined' as a value, so replace with 'null' (which is allowed)
-                const fixed_json = initial_state[0][1].replace(/undefined/g, 'null'); // not great, but works
+                // this is not JSON but javascript, which can hold values JSON cannot:
+                // 'undefined' becomes 'null', and a Set (`new Set([...])`) becomes its array
+                const fixed_json = initial_state[0][1]
+                    .replace(/undefined/g, 'null') // not great, but works
+                    .replace(/new Set\((\[[^\]]*\])\)/g, '$1');
                 try { datas.push(JSON.parse(fixed_json)); } catch (e) {}
             }
         }
@@ -53,7 +61,7 @@ export function capture(response, source_platform_url, source_url) {
             item['id'] = property;
             return item;
         }
-    })];
+    })].filter(belongs_to_page);
 
     // if we've found objects, that's all we need, so return without looking further
     if(useable_items.length > 0) {
@@ -69,26 +77,25 @@ export function capture(response, source_platform_url, source_url) {
     if (response.indexOf('<!doctype html>') >= 0) {
         const dummyDocument = new DOMParser().parseFromString(response, 'text/html');
 
-        // this is what the first few posts on an overview page look like
-        for (const embedded_post of dummyDocument.querySelectorAll(".feeds-container .note-item")) {
-            embedded_posts.push({
-                'id': embedded_post.querySelector('a').getAttribute('href').replace(/\/$/, '').split('/').pop().split('-').pop(),
-                'url': embedded_post.querySelector('a.cover').getAttribute('href'),
-                'author_name': embedded_post.querySelector('.author .name').innerText,
-                'author_url': embedded_post.querySelector('.author .name').innerText,
-                'author_avatar_url': embedded_post.querySelector('.author img').getAttribute('src'),
-                'likes': embedded_post.querySelector('span.count').innerText,
-                'thumbnail_url': embedded_post.querySelector('.cover img').getAttribute('src'),
-                'title': embedded_post.querySelector('.title') ? embedded_post.querySelector('.title').innerText : '',
-                '_zs-origin': 'html'
-            });
-        }
+        // A card is a post when one of its links leads to the post, which
+        // ends in the post's ID:
+        // - /explore/<id> and /discovery/item/<id> on overview pages
+        // - /board/<board>/<id> on boards
+        // - /user/profile/<user>/<id> on user pages
+        // Guests get user pages whose cards only link to the profile; those
+        // cards have no post ID, so they are left out.
+        const post_link = /^\/(?:explore|discovery\/item|board\/[^/?#]+|user\/profile\/[^/?#]+)\/([0-9a-f]{24})\/?(?:[?#]|$)/;
 
-        // this is a post when opened individually
-        for (const embedded_post of dummyDocument.querySelectorAll('.note-container')) {
+        // .note-item: the first few posts on an overview page
+        // .note-container: a post when opened individually
+        for (const embedded_post of dummyDocument.querySelectorAll('.feeds-container .note-item, .note-container')) {
+            const link = [...embedded_post.querySelectorAll('a')].find((a) => post_link.test(a.getAttribute('href') || ''));
+            if (!link) {
+                continue;
+            }
             embedded_posts.push({
-                'id': embedded_post.querySelector('a').getAttribute('href').replace(/\/$/, '').split('/').pop().split('-').pop(),
-                'url': embedded_post.querySelector('a.cover').getAttribute('href'),
+                'id': link.getAttribute('href').match(post_link)[1],
+                'url': (embedded_post.querySelector('a.cover') || link).getAttribute('href'),
                 'author_name': embedded_post.querySelector('.author .name').innerText,
                 'author_url': embedded_post.querySelector('.author .name').innerText,
                 'author_avatar_url': embedded_post.querySelector('.author img').getAttribute('src'),
@@ -102,7 +109,7 @@ export function capture(response, source_platform_url, source_url) {
 
     if (embedded_posts && embedded_posts.length > 0) {
         // if we found any posts this way, return them
-        return embedded_posts;
+        return embedded_posts.filter(belongs_to_page);
     }
 
     // no posts, no data
