@@ -35,6 +35,7 @@ async function load() {
             module.MODULE_ID ? module.MODULE_ID : module.MODULE_DOMAIN,
             module.overwrite_partial,
             module.TOOLTIP ? module.TOOLTIP : null,
+            module.OTHER_DOMAINS ? module.OTHER_DOMAINS : [],
         )
     }
 }

@@ -1,5 +1,7 @@
 export const MODULE_NAME = 'Xiaohongshu';
 export const DOMAIN = 'xiaohongshu.com';
+// xiaohongshu.com sends visitors from outside China to rednote.com
+export const OTHER_DOMAINS = ['rednote.com'];
 
 export function capture(response, source_platform_url, source_url) {
     let domain = source_platform_url.split("/")[2].toLowerCase().replace(/^www\./, '');

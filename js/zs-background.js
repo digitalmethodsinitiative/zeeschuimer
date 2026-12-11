@@ -35,14 +35,17 @@ window.zeeschuimer = {
      *                       Signature: (incoming_item, existing_item) => boolean. Returns true if incoming should
      *                       replace existing, false otherwise. Backend routes to same-nav or any-nav based on availability.
      * @param override_message  Optional string describing when/how this module uses overwrite_partial. Shown in UI tooltip.
+     * @param other_domains  Other domain names the platform is served from. Responses from these are passed to the
+     *                       module as well; `domain` stays the one the interface links to.
      */
-    register_module: function (name, domain, callback, mapper=null, module_id=null, overwrite_partial=null, override_message=null) {
+    register_module: function (name, domain, callback, mapper=null, module_id=null, overwrite_partial=null, override_message=null, other_domains=[]) {
         if(!module_id) {
             module_id = domain;
         }
         this.modules[module_id] = {
             name: name,
             domain: domain,
+            domains: [domain, ...other_domains].map(module_domain => module_domain.toLowerCase()),
             callback: callback,
             mapper: mapper,
             overwrite_partial: overwrite_partial,
@@ -104,7 +107,8 @@ window.zeeschuimer = {
 
         // the document can be parsed by all modules listening on either the origin or document's URL's domain
         let eligible_modules = Object.fromEntries(Object.entries(window.zeeschuimer.modules).filter(entry => {
-            return possible_source_domains.some((domain) => domain.endsWith(entry[1]["domain"].toLowerCase()));
+            return possible_source_domains.some((domain) => entry[1]["domains"].some(
+                (module_domain) => domain.endsWith(module_domain)));
         }));
 
         filter.ondata = event => {

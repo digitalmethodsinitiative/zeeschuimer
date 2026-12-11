@@ -1,5 +1,7 @@
 export const MODULE_NAME = 'Xiaohongshu (comments)';
 export const DOMAIN = 'xiaohongshu.com';
+// xiaohongshu.com sends visitors from outside China to rednote.com
+export const OTHER_DOMAINS = ['rednote.com'];
 export const MODULE_ID = 'xiaohongshu-comments';
 
 export function capture(response, source_platform_url, source_url) {
