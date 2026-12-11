@@ -419,6 +419,13 @@
         "wait": 10
       }
     },
+    "Explore Rednote (main page, with scrolling)": {
+      "https://www.rednote.com/": {
+        "expected": 35,
+        "more-after-scroll": true,
+        "wait": 10
+      }
+    },
     "Explore (category page)": {
       "https://www.xiaohongshu.com/explore?channel_id=homefeed.fashion_v3": {
         "expected": [22, 30],
@@ -426,7 +433,13 @@
       }
     },
     "Post page": {
-      "https://www.xiaohongshu.com/explore/6795def7000000002900ab9c?xsec_token=ABSw57N487PyzALnkqX5WR_S2sN-yhmaiu5r4_7xUrXfw=&xsec_source=pc_feed": {
+      "https://www.xiaohongshu.com/discovery/item/6a01cda9000000003700da65": {
+        "expected": 1,
+        "more-after-scroll": false
+      }
+    },
+    "Post page Rednote": {
+      "https://www.rednote.com/discovery/item/6a6c454600000000330193ae": {
         "expected": 1,
         "more-after-scroll": false
       }
@@ -435,6 +448,11 @@
       "https://www.xiaohongshu.com/user/profile/5a40bf9e4eacab780009bdde": {
         "expected": 32,
         "comment": "Without logging in, no more than 12 items are displayed"
+      }
+    },
+    "User page Rednote": {
+      "https://www.rednote.com/user/profile/561a4e7767bc656952c9f3a8":{
+        "expected": [1, 12]
       }
     },
     "Search results": {
