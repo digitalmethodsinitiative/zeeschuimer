@@ -178,11 +178,11 @@ export function map_item(item) {
     let user_fullname = '';
     let user_thumbnail = '';
     const authorField = py_get(item, 'author');
-    if (authorField && typeof authorField === 'object') {
-        user_nickname = authorField.uniqueId || '';
-        user_fullname = authorField.nickname || '';
+    if (authorField && typeof authorField === 'object' && !Array.isArray(authorField)) {
+        user_nickname = py_get(authorField, 'uniqueId', '');
+        user_fullname = py_get(authorField, 'nickname', '');
         user_thumbnail = py_get(authorField, 'avatarThumb', '');
-    } else if (authorField) {
+    } else if (py_truthy(authorField)) {
         user_nickname = authorField;
         user_fullname = py_get(item, 'nickname', '');
         user_thumbnail = '';
@@ -192,10 +192,8 @@ export function map_item(item) {
     const thumbnail_options = [];
     const video = py_get(item, 'video', {});
     if (Array.isArray(video.shareCover) && video.shareCover.length) {
-        // .pop() mutates the array like the Python version
-        thumbnail_options.push(video.shareCover.pop());
-    } else if (video.shareCover) {
-        thumbnail_options.push(video.shareCover);
+        // the last one, read rather than pop()ped so the stored item stays as it is
+        thumbnail_options.push(video.shareCover[video.shareCover.length - 1]);
     }
     if (video.cover) {
         thumbnail_options.push(video.cover);
@@ -238,10 +236,10 @@ export function map_item(item) {
         stickers: (py_get(item, 'stickersOnItem', [])).map(s => (s.stickerText || []).join(' ')).join('\n'),
         timestamp: formatUtcTimestamp(parseInt(item.createTime, 10)),
         unix_timestamp: parseInt(item.createTime, 10),
-        is_image_post: py_get(item, 'imagePost') ? 'yes' : 'no',
+        is_image_post: py_truthy(py_get(item, 'imagePost')) ? 'yes' : 'no',
         is_duet: (function() {
             const duetInfo = py_get(item, 'duetInfo', {});
-            return (duetInfo.duetFromId && duetInfo.duetFromId !== '0') ? 'yes' : 'no';
+            return (py_truthy(duetInfo) && py_get(duetInfo, 'duetFromId') !== '0') ? 'yes' : 'no';
         })(),
         is_ad: py_get(item, 'isAd', false) ? 'yes' : 'no',
         is_paid_partnership: py_get(item, 'adAuthorization') ? 'yes' : 'no',
@@ -250,11 +248,11 @@ export function map_item(item) {
         ai_label: ai_label,
         aigc_label_type: aigc_label_type,
         moderation_aigc_label_type: moderation_aigc_label_type,
-        music_name: py_get(item, 'music') ? py_get(item.music, 'title') : new MissingMappedField(''),
-        music_id: py_get(item, 'music') ? py_get(item.music, 'id') : new MissingMappedField(''),
-        music_url: py_get(item, 'music') ? py_get(item.music, 'playUrl', '') : new MissingMappedField(''),
-        music_thumbnail: py_get(item, 'music') ? py_get(item.music, 'coverLarge', '') : new MissingMappedField(''),
-        music_author: py_get(item, 'music') ? py_get(item.music, 'authorName', '') : new MissingMappedField(''),
+        music_name: py_truthy(py_get(item, 'music')) ? py_get(item.music, 'title') : new MissingMappedField(''),
+        music_id: py_truthy(py_get(item, 'music')) ? py_get(item.music, 'id') : new MissingMappedField(''),
+        music_url: py_truthy(py_get(item, 'music')) ? py_get(item.music, 'playUrl', '') : new MissingMappedField(''),
+        music_thumbnail: py_truthy(py_get(item, 'music')) ? py_get(item.music, 'coverLarge', '') : new MissingMappedField(''),
+        music_author: py_truthy(py_get(item, 'music')) ? py_get(item.music, 'authorName', '') : new MissingMappedField(''),
         video_url: py_get(video, 'downloadAddr', ''),
         tiktok_url: `https://www.tiktok.com/@${user_nickname}/video/${item.id}`,
         thumbnail_url: thumbnail_url,
