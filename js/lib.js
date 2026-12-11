@@ -212,3 +212,29 @@ function py_get(source, key, fallback = null) {
 function value_or_missing(source, key, fallback) {
     return py_get(source, key, new MissingMappedField(fallback));
 }
+
+/**
+ * Convert a value to an integer, with a fallback
+ *
+ * Port of 4CAT's `convert_to_int` in `common/lib/helpers.py`, which returns
+ * Python's `int(value)`, or the fallback if that fails. Numbers are cut off
+ * towards zero (2.7 gives 2), true and false give 1 and 0, and a string gives
+ * its number if it is digits with an optional sign and whitespace around them.
+ * Anything else gives the fallback.
+ *
+ * @param value  Value to convert
+ * @param fallback  Value to return if it cannot be converted
+ * @returns  The integer, or the fallback
+ */
+function convert_to_int(value, fallback = 0) {
+    if (typeof value === 'boolean') {
+        return Number(value);
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return Math.trunc(value);
+    }
+    if (typeof value === 'string' && /^\s*[+-]?\d+\s*$/.test(value)) {
+        return Number(value);
+    }
+    return fallback;
+}
