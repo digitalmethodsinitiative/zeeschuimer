@@ -238,3 +238,19 @@ function convert_to_int(value, fallback = 0) {
     }
     return fallback;
 }
+
+/**
+ * Whether Python's `if value:` would pass
+ *
+ * Python reads an empty dict or list as false, where JavaScript reads {} and
+ * [] as true. Everything else tests the same in both.
+ *
+ * @param value  Value to test
+ * @returns  true or false
+ */
+function py_truthy(value) {
+    if (value && typeof value === 'object') {
+        return Object.keys(value).length > 0;
+    }
+    return Boolean(value);
+}
