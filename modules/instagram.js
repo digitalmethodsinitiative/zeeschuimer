@@ -583,7 +583,9 @@ const MEDIA_TYPE_VIDEO = 2;
 
 const MEDIA_TYPE_CAROUSEL = 8;
 
-const HASHTAG_REGEX = /#([^\s!@#$%ˆ&*()_+{}:\"|<>?\[\];',.\/`~'‘’]+)/g;
+// Python's \s spelled out: JavaScript's \s also matches \ufeff, and misses \x1c-\x1f and \x85
+// eslint-disable-next-line no-control-regex -- \x1c-\x1f are whitespace to Python
+const HASHTAG_REGEX = /#([^\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000!@#$%ˆ&*()_+{}:\"|<>?\[\];',.\/`~'‘’]+)/g;
 
 function extract_hashtags(caption) {
     if (caption instanceof MissingMappedField) {
@@ -599,7 +601,10 @@ function extract_timestamp(post_id) {
     // shift right by 23 bits (64-41)
     const shifted = pid >> BigInt(23);
     const embedded = Number(shifted) / 1000;
-    return Math.round(instagram_epoch + embedded);
+    // Python's round() takes a half to the even neighbour, Math.round() always up
+    const timestamp = instagram_epoch + embedded;
+    const rounded = Math.round(timestamp);
+    return (rounded - timestamp === 0.5 && rounded % 2 !== 0) ? rounded - 1 : rounded;
 }
 
 function get_author(node) {
@@ -647,12 +652,12 @@ function get_image_url(candidates) {
 }
 
 function parse_polaris_item(node) {
-    const partial_item = !!py_get(node, '_zs_partial', false);
+    const partial_item = py_get(node, '_zs_partial', false);
     let collected_at = new MissingMappedField(0);
     let unix_at = new MissingMappedField(0);
-    const caption = py_get(node, 'caption') ? (node.caption && node.caption.text ? node.caption.text : '') : new MissingMappedField('');
+    const caption = ('caption' in node) ? (node.caption && node.caption.text ? node.caption.text : '') : new MissingMappedField('');
 
-    if (py_get(node, 'pk') !== undefined) {
+    if ('pk' in node) {
         unix_at = extract_timestamp(py_get(node, 'pk'));
         collected_at = formatUtcTimestamp(unix_at);
     }
@@ -665,7 +670,7 @@ function parse_polaris_item(node) {
     const num_media = (py_get(node, '__typename') !== 'XIGPolarisCarouselMedia') ? 1 : (Array.isArray(py_get(node, 'carousel_media')) ? py_get(node, 'carousel_media').length : 0);
 
     const display_urls = get_value_or_missing(node, 'display_uri', '');
-    const video_versions = py_get(node, 'video_versions', []);
+    const video_versions = py_get(node, 'video_versions') || [];
     let media_urls;
     if (video_versions.length && typeof video_versions[0] === 'object') {
         media_urls = get_value_or_missing(video_versions[0], 'url', '');
@@ -758,13 +763,14 @@ function parse_graph_item(node) {
     }
 
     const location = { name: '', latlong: '', city: '', location_id: '' };
-    if (node.location) {
-        location.name = node.location.name || '';
-        location.location_id = node.location.pk || '';
-        if (node.location.lat != null) {
+    // an empty object counts as no location, as it does in Python
+    if (node.location && Object.keys(node.location).length) {
+        location.name = py_get(node.location, 'name');
+        location.location_id = py_get(node.location, 'pk');
+        if (node.location.lat) {
             location.latlong = `${node.location.lat},${node.location.lng}`;
         }
-        location.city = node.location.city || '';
+        location.city = py_get(node.location, 'city');
     }
     const no_likes = Boolean(node.like_and_view_counts_disabled);
     const author = get_author(node);
@@ -819,7 +825,7 @@ function parse_itemlist_item(node) {
     if (!code) {
         throw new MapItemException('Unable to parse item: no post code to identify the post by');
     }
-    const caption = py_get(node, 'caption') ? (node.caption && node.caption.text ? node.caption.text : '') : new MissingMappedField('');
+    const caption = ('caption' in node) ? (node.caption && node.caption.text ? node.caption.text : '') : new MissingMappedField('');
 
     const display_urls = [];
     const media_urls = [];
@@ -827,7 +833,7 @@ function parse_itemlist_item(node) {
     const type_map = { [MEDIA_TYPE_PHOTO]: 'photo', [MEDIA_TYPE_VIDEO]: 'video' };
     const media_types = new Set();
 
-    const carousel_media = py_get(node, 'carousel_media', []);
+    const carousel_media = py_get(node, 'carousel_media') || [];
     let num_media;
     if (py_get(node, 'media_type') === MEDIA_TYPE_CAROUSEL) {
         num_media = carousel_media.length || py_get(node, 'carousel_media_count') || 1;
@@ -838,7 +844,7 @@ function parse_itemlist_item(node) {
 
     for (const media_node of media_nodes) {
         const thumbnail_url = get_image_url(py_get(py_get(media_node, 'image_versions2', {}), 'candidates'));
-        const video_versions = py_get(media_node, 'video_versions', []);
+        const video_versions = py_get(media_node, 'video_versions') || [];
         const video_url = (video_versions.length && typeof video_versions[0] === 'object') ? py_get(video_versions[0], 'url', '') : '';
         const media_node_type = py_get(media_node, 'media_type');
         if (media_node_type === MEDIA_TYPE_VIDEO) {
@@ -876,7 +882,7 @@ function parse_itemlist_item(node) {
         const loc = py_get(node, 'location');
         location.name = loc.name || '';
         location.location_id = loc.pk || '';
-        if (loc.lat != null) {
+        if (loc.lat) {
             location.latlong = `${loc.lat},${loc.lng}`;
         }
         location.city = loc.city || '';
@@ -913,13 +919,13 @@ function parse_itemlist_item(node) {
 
     let usertags = '';
     if ('usertags' in node) {
-        const inTags = py_get(node.usertags, 'in', []);
-        usertags = inTags.filter(tagged => tagged && typeof tagged.user === 'object' && tagged.user.username).map(tagged => tagged.user.username).join(',');
+        const inTags = py_get(node.usertags, 'in') || [];
+        usertags = inTags.filter(tagged => tagged && tagged.user && typeof tagged.user === 'object' && tagged.user.username).map(tagged => tagged.user.username).join(',');
     }
 
     let collected_at;
     let unix_at;
-    if (py_get(node, 'taken_at') != null) {
+    if (py_get(node, 'taken_at')) {
         unix_at = py_get(node, 'taken_at');
         collected_at = formatUtcTimestamp(unix_at);
     } else {
